@@ -245,7 +245,7 @@ dialog .tools .main,.tools .main{background:var(--grad);color:#fff;box-shadow:0 
   <div id="impbox" hidden style="margin-top:10px">
     <textarea id="imptxt" placeholder="Choisissez le fichier Excel ci-dessous, ou collez une sauvegarde copiée"></textarea>
     <div class="tools" style="margin-top:8px">
-      <label style="flex:1 1 140px"><input type="file" id="impfile" accept=".xlsx,.json,application/json,text/plain,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" style="font-size:.85rem"></label>
+      <label style="flex:1 1 140px"><input type="file" id="impfile" accept=".xlsx,.ods,.json,application/vnd.oasis.opendocument.spreadsheet,application/json,text/plain,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" style="font-size:.85rem"></label>
       <button id="impgo">Restaurer ces données</button>
     </div>
   </div>
@@ -281,17 +281,21 @@ const pad = n => String(n).padStart(2, '0');
 const iso = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const parse = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
 const mins = t => { const [h, m] = t.split(':').map(Number); return h * 60 + m; };
-const ABS = { repos: ['Repos / congé', '#c9f2df'], maladie: ['Maladie', '#ffd9cc'] };
+const ABS = { repos: ['Repos / congé', '#c9f2df'], maladie: ['Maladie', '#ffd9cc'], client: ['CP client (pas d\'intervention)', '#d9dbe5'] };
+// 'client' = the client is away: she doesn't work but it is not her leave. Imported only, no button, never counted.
 const norm = x => x && x.t === 'conge' ? { ...x, t: 'repos' } : x; // repos and congé are one type since dec. 2026
 // end before start = night shift ending the next day
-const dur = e => e.t ? 0 : Math.max(0, ((mins(e.e) - mins(e.s) + 1440) % 1440) - (e.p || 0));
+const dur = e => e.t ? 0 : e.h ? e.h : Math.max(0, ((mins(e.e) - mins(e.s) + 1440) % 1440) - (e.p || 0));
 const fmt = m => `${Math.floor(m / 60)} h ${pad(m % 60)}`;
+// absences imported from her spreadsheet keep her own wording (x.m)
+const absName = x => esc(x.m || ABS[x.t][0]);
+const when = x => x.h ? 'Heures reprises du tableau' : `${esc(x.s)} → ${esc(x.e)}`;
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const DAYS = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
 const MONTHS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
 const monday = d => { const x = new Date(d); x.setDate(x.getDate() - (x.getDay() + 6) % 7); return x; };
 const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
-const valid = e => e && /^\d{4}-\d\d-\d\d$/.test(e.d) && (e.t ? e.t in ABS : /^\d\d:\d\d$/.test(e.s) && /^\d\d:\d\d$/.test(e.e));
+const valid = e => e && /^\d{4}-\d\d-\d\d$/.test(e.d) && (e.t ? e.t in ABS : e.h ? e.h > 0 && e.h <= 1440 : /^\d\d:\d\d$/.test(e.s) && /^\d\d:\d\d$/.test(e.e));
 const kmOf = v => Math.round(Math.max(0, parseFloat(String(v ?? '').replace(',', '.')) || 0) * 10) / 10;
 const fkm = k => `${String(k).replace('.', ',')} km`;
 const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
@@ -369,14 +373,14 @@ const hTxt = h => `${String(h).replace('.', ',')}&nbsp;h`;
 function summary(list) {
   const days = new Set(list.filter(x => !x.t).map(x => x.d)).size;
   const km = Math.round(list.reduce((t, x) => t + (x.k || 0), 0) * 10) / 10;
-  const offs = Object.keys(ABS).map(t => [t, list.filter(x => x.t === t).length]).filter(o => o[1]);
+  const offs = Object.keys(ABS).filter(t => t !== 'client').map(t => [t, list.filter(x => x.t === t).length]).filter(o => o[1]);
   return `<b>${fmt(total(list))}</b>${days} jour${days > 1 ? 's' : ''} travaillé${days > 1 ? 's' : ''}${km ? ` · ${fkm(km)}` : ''}${offs.map(([t, n]) => ` · ${n} j ${ABS[t][0].toLowerCase()}`).join('')}`;
 }
 function entries(list) {
   return list.length ? `<div class="card" style="padding:0 16px"><ul>${list.slice().reverse().map(x => {
     const d = dayName(parse(x.d));
-    if (x.t) return `<li><div class="d">${d}<small>${ABS[x.t][0]}</small></div><b>–</b><button data-edit="${esc(x.id)}">Modifier</button></li>`;
-    return `<li><div class="d">${d}<small>${x.c ? `<span class="cl" style="color:${color(x.c)}">${esc(x.c)}</span> · ` : ''}${esc(x.s)} → ${esc(x.e)}${x.p ? ` · pause ${x.p} min` : ''}${x.k ? ` · ${fkm(x.k)}` : ''}${x.m ? `<span class="cmt">${esc(x.m)}</span>` : ''}</small></div><b>${fmt(dur(x))}</b><button data-edit="${esc(x.id)}">Modifier</button></li>`;
+    if (x.t) return `<li><div class="d">${d}<small>${absName(x)}</small></div><b>–</b><button data-edit="${esc(x.id)}">Modifier</button></li>`;
+    return `<li><div class="d">${d}<small>${x.c ? `<span class="cl" style="color:${color(x.c)}">${esc(x.c)}</span> · ` : ''}${when(x)}${x.p ? ` · pause ${x.p} min` : ''}${x.k ? ` · ${fkm(x.k)}` : ''}${x.m ? `<span class="cmt">${esc(x.m)}</span>` : ''}</small></div><b>${fmt(dur(x))}</b><button data-edit="${esc(x.id)}">Modifier</button></li>`;
   }).join('')}</ul></div>` : '<p class="empty">Rien de noté pour cette période.</p>';
 }
 
@@ -386,13 +390,13 @@ function calendar(a) {
   let h = `<div class="card mo">${['L', 'M', 'M', 'J', 'V', 'S', 'D'].map(x => `<div class="wd">${x}</div>`).join('')}${'<div></div>'.repeat(lead)}`;
   for (let i = 1; i <= n; i++) {
     const k = iso(new Date(y, m, i)), l = data.filter(x => x.d === k), w = l.filter(x => !x.t), t = total(w);
-    const off = l.find(x => x.t), cls = [k === sel && 'sel', k === today && 'now', off && (off.t === 'maladie' ? 'mal' : 'rp')].filter(Boolean).join(' ');
-    h += `<button data-day="${k}" class="${cls}" aria-label="${dayName(new Date(y, m, i))}${t ? ', ' + fmt(t) : ''}">${i}<small>${t ? fmt(t).replace(' h ', 'h').replace('h00', 'h') : off ? (off.t === 'maladie' ? 'malade' : 'repos') : '&nbsp;'}</small><span class="dots">${[...new Set(w.map(x => x.c))].slice(0, 4).map(c => `<i style="background:${color(c)}"></i>`).join('')}</span></button>`;
+    const off = l.find(x => x.t && x.t !== 'client') || l.find(x => x.t), cls = [k === sel && 'sel', k === today && 'now', off && { maladie: 'mal', repos: 'rp' }[off.t]].filter(Boolean).join(' ');
+    h += `<button data-day="${k}" class="${cls}" aria-label="${dayName(new Date(y, m, i))}${t ? ', ' + fmt(t) : ''}">${i}<small>${t ? fmt(t).replace(' h ', 'h').replace('h00', 'h') : off ? { maladie: 'malade', repos: 'repos', client: 'CP cli.' }[off.t] : '&nbsp;'}</small><span class="dots">${[...new Set(w.map(x => x.c))].slice(0, 4).map(c => `<i style="background:${color(c)}"></i>`).join('')}</span></button>`;
   }
   const dl = inRange([sel, sel]);
   return h + `</div><div class="card day"><h3>${dayName(a)}<span>${total(dl) ? fmt(total(dl)) : ''}</span></h3>${dl.length ? dl.map(x => x.t
-    ? `<div class="it"><i style="background:${ABS[x.t][1]}"></i><div>${ABS[x.t][0]}</div><button data-edit="${esc(x.id)}">Modifier</button></div>`
-    : `<div class="it"><i style="background:${color(x.c)}"></i><div>${esc(x.c || 'Sans client')}<small>${esc(x.s)} → ${esc(x.e)} · ${fmt(dur(x))}${x.k ? ` · ${fkm(x.k).replace(" ", "&nbsp;")}` : ''}${x.m ? `<span class="cmt">${esc(x.m)}</span>` : ''}</small></div><button data-edit="${esc(x.id)}">Modifier</button></div>`).join('') : '<p class="empty">Rien de noté ce jour-là.</p>'}<button class="add" data-add="${sel}">+ Noter ce jour</button></div>`;
+    ? `<div class="it"><i style="background:${ABS[x.t][1]}"></i><div>${absName(x)}</div><button data-edit="${esc(x.id)}">Modifier</button></div>`
+    : `<div class="it"><i style="background:${color(x.c)}"></i><div>${esc(x.c || 'Sans client')}<small>${when(x)} · ${fmt(dur(x))}${x.k ? ` · ${fkm(x.k).replace(" ", "&nbsp;")}` : ''}${x.m ? `<span class="cmt">${esc(x.m)}</span>` : ''}</small></div><button data-edit="${esc(x.id)}">Modifier</button></div>`).join('') : '<p class="empty">Rien de noté ce jour-là.</p>'}<button class="add" data-add="${sel}">+ Noter ce jour</button></div>`;
 }
 
 function render() {
@@ -506,8 +510,8 @@ function editClient(c) {
 
 /* ---------- form ---------- */
 function types() {
-  $('types').style.setProperty('--n', Object.keys(ABS).length + 1);
-  $('types').innerHTML = [['', 'Travail'], ...Object.entries(ABS).map(([k, v]) => [k, v[0]])]
+  $('types').style.setProperty('--n', Object.keys(ABS).length);
+  $('types').innerHTML = [['', 'Travail'], ...Object.entries(ABS).filter(([k]) => k !== 'client').map(([k, v]) => [k, v[0]])]
     .map(([k, n]) => `<button type="button" data-t="${k}" aria-pressed="${k === type}">${n}</button>`).join('');
   $('work').hidden = $('times').hidden = $('plab').hidden = $('mlab').hidden = $('fdur').hidden = !!type;
   $('tolab').hidden = !type || !!editing;
@@ -535,7 +539,7 @@ $('f').addEventListener('submit', async ev => {
   const e = formEntry();
   if (!valid(e)) return toast(type ? 'Choisissez le jour' : 'Remplissez le jour et les heures');
   if (type) {
-    if (editing) { const x = data.find(x => x.id === editing); for (const k of ['c', 's', 'e', 'p', 'k', 'm']) delete x[k]; Object.assign(x, e); }
+    if (editing) { const x = data.find(x => x.id === editing); for (const k of ['c', 's', 'e', 'p', 'k', 'h', ...(x.t === type ? [] : ['m'])]) delete x[k]; Object.assign(x, e); }
     else {
       const to = $('fto').value > e.d ? parse($('fto').value) : parse(e.d);
       for (let d = parse(e.d); d <= to; d = addDays(d, 1)) {
@@ -548,7 +552,7 @@ $('f').addEventListener('submit', async ev => {
   }
   if (!dur(e)) return toast('La durée est de 0 : vérifiez les heures');
   if (!e.c && !editing && clients.length && !await ask('Aucun client choisi. Enregistrer quand même ?')) return;
-  if (editing) { const x = data.find(x => x.id === editing); delete x.t; delete x.m; Object.assign(x, e); }
+  if (editing) { const x = data.find(x => x.id === editing); delete x.t; delete x.m; delete x.h; Object.assign(x, e); }
   else {
     if (data.some(x => x.d === e.d && (x.c || '') === e.c) && !await ask('Il y a déjà des heures pour ce client ce jour-là. Ajouter quand même ?')) return;
     data.push({ id: newId(), ...e });
@@ -571,7 +575,7 @@ document.querySelectorAll('.edits').forEach(el => el.addEventListener('click', e
   const id = ev.target.closest('[data-edit]')?.dataset.edit; if (!id) return;
   const x = data.find(y => y.id === id); if (!x) return;
   editing = id; type = x.t || ''; client = x.c || ''; chips(); $('fd').value = x.d;
-  if (!x.t) { $('fs').value = x.s; $('fe').value = x.e; $('fp').value = x.p || 0; $('fk').value = x.k || ''; $('fm').value = x.m || ''; }
+  if (!x.t) { const end = x.h ? Math.min(1439, 480 + x.h) : 0; $('fs').value = x.h ? '08:00' : x.s; $('fe').value = x.h ? `${pad(Math.floor(end / 60))}:${pad(end % 60)}` : x.e; $('fp').value = x.p || 0; $('fk').value = x.k || ''; $('fm').value = x.m || ''; }
   $('fsave').textContent = 'Enregistrer la modification'; $('fcancel').hidden = $('fdel').hidden = false; types(); showDur();
   show('saisie');
 }));
@@ -630,44 +634,64 @@ $('bexp').onclick = async () => {
 };
 /* ---------- Excel (.xlsx) export / restore, via SheetJS loaded on first use ---------- */
 let xlsxP;
-const loadXLSX = () => xlsxP ||= new Promise((ok, ko) => { const sc = document.createElement('script'); sc.src = 'xlsx.mini.min.js'; sc.onload = () => ok(window.XLSX); sc.onerror = () => { xlsxP = null; ko(); }; document.head.append(sc); });
-const TYPE_LABEL = { '': 'Travail', repos: 'Repos / congé', maladie: 'Maladie' };
-const frDate = d => d.split('-').reverse().join('/');
-const h2 = m => Math.round(m / 60 * 100) / 100;
-function sheet(X, rows, widths) { const ws = X.utils.aoa_to_sheet(rows); ws['!cols'] = widths.map(w => ({ wch: w })); return ws; }
+const loadXLSX = () => xlsxP ||= new Promise((ok, ko) => { const sc = document.createElement('script'); sc.src = 'xlsx.core.min.js'; sc.onload = () => ok(window.XLSX); sc.onerror = () => { xlsxP = null; ko(); }; document.head.append(sc); });
+const loadScript = src => new Promise((ok, ko) => { const sc = document.createElement('script'); sc.src = src; sc.onload = ok; sc.onerror = () => { sc.remove(); ko(); }; document.head.append(sc); });
 async function exportXlsx() {
-  let X; try { X = await loadXLSX(); } catch (e) { return toast('Connexion nécessaire la première fois pour créer le fichier Excel'); }
-  const all = [...data].sort((a, b) => (a.d + (a.s || '')).localeCompare(b.d + (b.s || '')));
-  const wb = X.utils.book_new();
-  X.utils.book_append_sheet(wb, sheet(X, [['Date', 'Jour', 'Type', 'Client', 'Arrivée', 'Départ', 'Pause (min)', 'Heures', 'Durée', 'Kilomètres', 'Commentaire'],
-    ...all.map(x => [frDate(x.d), DAYS[parse(x.d).getDay()], TYPE_LABEL[x.t || ''], x.c || '', x.s || '', x.e || '', x.t ? '' : x.p || 0, x.t ? '' : h2(dur(x)), x.t ? '' : fmt(dur(x)), x.t ? '' : x.k || 0, x.m || ''])],
-    [11, 10, 14, 20, 8, 8, 11, 8, 9, 11, 40]), 'Journées');
-  const months = [...new Set(all.map(x => x.d.slice(0, 7)))];
-  X.utils.book_append_sheet(wb, sheet(X, [['Mois', 'Heures', 'Durée', 'Kilomètres', 'Jours travaillés', 'Jours repos / congé', 'Jours maladie', 'Heures sup.'],
-    ...months.map(m => { const l = all.filter(x => x.d.startsWith(m)), t = total(l);
-      return [`${MONTHS[+m.slice(5) - 1]} ${m.slice(0, 4)}`, h2(t), fmt(t), Math.round(l.reduce((a, x) => a + (x.k || 0), 0) * 10) / 10, new Set(l.filter(x => !x.t).map(x => x.d)).size, l.filter(x => x.t === 'repos').length, l.filter(x => x.t === 'maladie').length, h2(monthOT(+m.slice(0, 4), +m.slice(5) - 1))]; })],
-    [16, 8, 9, 11, 15, 18, 13, 11]), 'Par mois');
-  X.utils.book_append_sheet(wb, sheet(X, [['Nom', 'Adresse', 'Arrivée habituelle', 'Départ habituel', 'Pause (min)', 'Kilomètres', 'Heures au total', 'Commentaire'],
-    ...clients.map(c => [c.n, c.a || '', c.s || '', c.e || '', c.p || 0, c.k || 0, h2(total(data.filter(x => x.c === c.n))), c.m || ''])],
-    [20, 34, 17, 15, 11, 11, 15, 40]), 'Clients');
-  X.writeFile(wb, `mes-heures-${iso(new Date())}.xlsx`);
+  try { if (!window.MODELE) await loadScript('modele.js'); if (!window.buildSuivi) await loadScript('export.js'); }
+  catch (e) { return toast('Connexion nécessaire la première fois pour créer le fichier Excel'); }
+  const years = data.map(x => +x.d.slice(0, 4)), now = new Date().getFullYear();
+  const year = !years.length || years.includes(now) ? now : Math.max(...years);
+  const file = buildSuivi({ data, clients, year, minutes: dur, modele: window.MODELE });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([file], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+  a.download = `Suivi_heures_${year}.xlsx`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
   backedUp(); toast('Fichier Excel téléchargé');
 }
-// reads a file made by exportXlsx back into { data, clients }
+// reads an exported file (all details) or the original hand-filled spreadsheet (hours per day and client)
 function fromXlsx(X, buf) {
   const wb = X.read(buf, { type: 'array' }), rows = n => wb.Sheets[n] ? X.utils.sheet_to_json(wb.Sheets[n], { raw: false, defval: '' }) : [];
   const isoOf = v => { const m = String(v).match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/); return m ? `${m[3]}-${pad(m[2])}-${pad(m[1])}` : ''; };
-  const t = { 'Repos / congé': 'repos', 'Repos': 'repos', 'Congé': 'repos', 'Maladie': 'maladie' };
-  const list = rows('Journées').map(r => t[r.Type] ? { d: isoOf(r.Date), t: t[r.Type] } : { d: isoOf(r.Date), c: String(r.Client).trim(), s: r['Arrivée'], e: r['Départ'], p: +r['Pause (min)'] || 0, k: kmOf(r['Kilomètres']), ...cmt(r.Commentaire) });
-  const cl = rows('Clients').filter(r => String(r.Nom).trim()).map(r => ({ n: String(r.Nom).trim().slice(0, 40), a: String(r.Adresse || ''), ...(r['Arrivée habituelle'] ? { s: r['Arrivée habituelle'], e: r['Départ habituel'] } : {}), p: +r['Pause (min)'] || 0, k: kmOf(r['Kilomètres']), ...cmt(r.Commentaire) }));
+  const t = { 'cp client': 'client', 'repos / congé': 'repos', 'repos': 'repos', 'congé': 'repos', 'congés': 'repos', 'maladie': 'maladie' };
+  const hasDetails = wb.Sheets['Détails'] || wb.Sheets['Journées'];
+  if (!hasDetails) return fromSheetMonths(X, wb);
+  const list = rows(wb.Sheets['Détails'] ? 'Détails' : 'Journées').map(r => {
+    const type = t[String(r.Type).toLowerCase()];
+    if (type) return { d: isoOf(r.Date), t: type, ...cmt(r.Commentaire) };
+    const x = { d: isoOf(r.Date), c: String(r.Client).trim(), s: r['Arrivée'], e: r['Départ'], p: +r['Pause (min)'] || 0, k: kmOf(r['Kilomètres']), ...cmt(r.Commentaire) };
+    if (!x.s && !x.e) x.h = Math.round(parseFloat(String(r.Heures).replace(',', '.')) * 60); // imported hours without times
+    return x;
+  });
+  const cl = rows(wb.Sheets['Fiches clients'] ? 'Fiches clients' : 'Clients').filter(r => String(r.Nom || '').trim()).map(r => ({ n: String(r.Nom).trim().slice(0, 40), a: String(r.Adresse || ''), ...(r['Arrivée habituelle'] ? { s: r['Arrivée habituelle'], e: r['Départ habituel'] } : {}), p: +r['Pause (min)'] || 0, k: kmOf(r['Kilomètres']), ...cmt(r.Commentaire) }));
   return { data: list, clients: cl };
+}
+// her spreadsheet: a text without hours is an absence ("AR MALADIE", "CP ...", "NOEL", "visite medicale")
+const absence = v => /maladie/i.test(v) ? 'maladie' : /^cp clients?\b/i.test(v) ? 'client' : /^(repos|cp\b|congé|visite|no[eë]l|férié)/i.test(v) ? 'repos' : '';
+function fromSheetMonths(X, wb) {
+  const grid = n => wb.Sheets[n] ? X.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: true, defval: '', range: 0 }) : [];
+  const clientRows = grid('Clients'), year = +clientRows[2]?.[1];
+  if (!(year > 2000 && year < 2100) || !MONTHS.some(m => wb.Sheets[m[0].toUpperCase() + m.slice(1)])) return { data: null };
+  const names = clientRows.slice(5, -1).map(r => String(r[0] ?? '').trim()).filter(n => n && n.length <= 40 && !absence(n));
+  const list = [];
+  MONTHS.forEach((m, i) => {
+    for (const r of grid(m[0].toUpperCase() + m.slice(1)).slice(1)) {
+      const day = +r[0]; if (!Number.isInteger(day) || day < 1 || day > new Date(year, i + 1, 0).getDate()) continue;
+      const d = `${year}-${pad(i + 1)}-${pad(day)}`;
+      for (let c = 2; c <= 8; c += 2) {
+        const name = String(r[c] ?? '').trim();
+        const h = Math.round(parseFloat(String(r[c + 1] ?? '').replace(',', '.')) * 60);
+        if (h > 0 && h <= 1440) list.push({ d, c: name === 'Sans client' ? '' : name.slice(0, 40), h });
+        else if (absence(name)) list.push({ d, t: absence(name), ...(/^(maladie|repos \/ congé)$/i.test(name) ? {} : cmt(name)) });
+      }
+    }
+  });
+  return { data: list, clients: names.map(n => ({ n })) };
 }
 $('bdl').onclick = () => exportXlsx();
 $('bimp').onclick = () => { $('impbox').hidden = !$('impbox').hidden; };
 let pending = null;
 $('impfile').onchange = async () => {
   const f = $('impfile').files[0]; pending = null; if (!f) return;
-  if (/\.xlsx$/i.test(f.name)) {
+  if (/\.(xlsx|ods)$/i.test(f.name)) {
     try { pending = fromXlsx(await loadXLSX(), await f.arrayBuffer()); $('imptxt').value = `Fichier Excel : ${f.name}`; }
     catch (e) { toast("Impossible de lire ce fichier Excel"); }
   } else $('imptxt').value = await f.text();
@@ -677,9 +701,11 @@ $('impgo').onclick = async () => {
   let list, cl = [];
   try { const j = pending || JSON.parse($('imptxt').value); list = (Array.isArray(j) ? j : j.data).map(norm).filter(valid); cl = (j.clients || []).filter(c => c && typeof c.n === 'string'); } catch (e) {}
   if (!list) return toast("Ce n'est pas une sauvegarde valide");
+  if (!list.length && data.length) return toast('Ce fichier ne contient aucune heure : rien n\'a été changé');
   if (!await ask(`Remplacer les heures actuelles par ces ${list.length} journées ?`)) return;
-  data = list.map(x => x.t ? { id: x.id || newId(), d: x.d, t: x.t } : { id: x.id || newId(), c: typeof x.c === 'string' ? x.c : '', d: x.d, s: x.s, e: x.e, p: +x.p || 0, k: kmOf(x.k), ...cmt(x.m) });
-  clients = cl; for (const x of data) if (x.c && !clients.some(c => c.n === x.c)) clients.push({ n: x.c });
+  data = list.map(x => x.t ? { id: x.id || newId(), d: x.d, t: x.t, ...cmt(x.m) } : { id: x.id || newId(), c: typeof x.c === 'string' ? x.c : '', d: x.d, ...(x.h ? { h: x.h } : { s: x.s, e: x.e }), p: +x.p || 0, k: kmOf(x.k), ...cmt(x.m) });
+  clients = cl.map(c => ({ ...clients.find(o => o.n === c.n), ...c })); for (const x of data) // keep address etc. of clients already there
+    if (x.c && !clients.some(c => c.n === x.c)) clients.push({ n: x.c });
   saveClients(); chips();
   save(); pending = null; $('impbox').hidden = true; $('imptxt').value = ''; toast('Données restaurées'); render();
 };
